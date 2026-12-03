@@ -1,0 +1,3 @@
+// Coverage configuration file (optional: setenv CCF 1 before run_sim.sh)
+// Report every covergroup instance separately (the tool itself suggests this command).
+set_covergroup -new_instance_reporting
