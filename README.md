@@ -1,28 +1,35 @@
-# AXI4-Lite slave: layered SystemVerilog testbench, assertions and coverage
+# AXI-4-Lite Protocol Verification using Layered testbench
 
-**AXI-4-Lite Protocol Verification using Layered testbench**
-
-This is my FFVD end-semester project, done as a team of three. We took an AXI4-Lite slave with 16 registers and tried to break it. The slave, the testbench, 24 assertions, three covergroups and a Genus synthesis run are all here. The main idea of the project is not the slave, which is small. It is how I convince myself, and now you, that it behaves.
+This is our FFVD end-sem mini project at PES University. We wrote a layered SystemVerilog testbench for an AXI4-Lite slave that has 16 registers, and checked it with assertions, functional coverage and code coverage. We also ran the slave through Genus to see how fast it can be clocked. Everything here was run in the college lab with Cadence tools, and the numbers below are copied from those runs.
 
 ![waveform of the first writes and reads](docs/images/waveform_reset_and_first_writes.png)
 
-## If you only have two minutes
+The picture is the start of a run: reset is released at 46 ns, four writes go in, and the reads give the same data back.
 
-1. Look at the waveform above: reset is released at 46 ns, four writes go in, and the reads give the same data back.
-2. Read the [verification plan](docs/VERIFICATION_PLAN.md). It lists 13 behaviours, and for each one the test, the checker and the coverage item.
-3. Read "What it caught" below. The same testbench made a simpler slave from the course repository fail, in four different ways.
-4. Look at the numbers at the end of the next section.
+## What is in the repo
 
-## What I built and what it does
+```
+rtl/             axi_slave_v2.sv, the slave
+tb/              the 12 testbench files
+scripts/         run_sim.sh, regress.sh, genus.tcl, cov.ccf
+docs/            notes on the design, testbench, assertions, coverage, waveforms, synthesis
+docs/images/     waveform, IMC and Genus screenshots
+```
 
-The slave (`rtl/axi_slave_v2.sv`, 142 lines) has 16 registers of 32 bits at 0x00 to 0x3C.
+If you are new to AXI4-Lite, start with [docs/AXI4LITE_BASICS.md](docs/AXI4LITE_BASICS.md). The line-by-line explanation of the slave is in [docs/DESIGN.md](docs/DESIGN.md). [docs/VERIFICATION_PLAN.md](docs/VERIFICATION_PLAN.md) has a table with 13 behaviours, and for each one the test, the checker and the coverage item.
 
-- Write address and write data can arrive in any order. Each is held by its own flag, and the register is written, with byte strobes, once both are there.
-- An address at 0x40 or above gets `SLVERR` and nothing is written.
-- READY depends only on the slave's own state, never on the master's VALID.
-- One write and one read can be in flight at a time. While a write response is waiting, the slave refuses the next address and data.
+## The slave
 
-The testbench (`tb/`, 12 files) is layered: a generator, a driver, a passive monitor, a scoreboard and coverage, plus an assertion module on the same pins.
+`rtl/axi_slave_v2.sv` is 142 lines. It has 16 registers of 32 bits, at 0x00 to 0x3C.
+
+- Write address and write data can come in any order. The slave keeps a flag for each, and writes the register (with byte strobes) once both have arrived.
+- An address of 0x40 or more gets SLVERR as the response and no register changes.
+- AWREADY, WREADY and ARREADY depend only on the slave's own state, not on the master's VALID.
+- Only one write and one read can be in progress at a time. While a write response is waiting, the slave does not accept the next address and data.
+
+## The testbench
+
+It has the usual layers: a generator, a driver, a monitor, a scoreboard and coverage. The assertions are a separate module that watches the same pins.
 
 ```mermaid
 flowchart LR
@@ -36,24 +43,26 @@ flowchart LR
   MON --> COV["Covergroups"]
 ```
 
-Two choices I would defend in an interview:
+The generator has directed scenarios (data before address, out-of-range, back-pressure, pipelined writes, reset in the middle) and constrained random after that.
 
-- **The driver has five independent engines (AW, W, AR, BREADY, RREADY).** AXI channels do not wait for each other, so a single-threaded driver can only produce one ordering. With five engines, "address first", "data first" and "same cycle" all happen, with random delays and back-pressure.
-- **The monitor never looks at what the driver meant to send.** It only watches the pins. If it trusted the driver, a driver bug would be checked against itself.
+Two things we did on purpose:
 
-A run passes only if the scoreboard has no mismatch, the monitor has no unmatched response or leftover request, no assertion fires and nothing times out.
+- The driver has five engines running at the same time, one each for AW, W, AR, BREADY and RREADY. The AXI channels do not wait for each other, and with a single loop we could only send one ordering of address and data. With five engines we get address first, data first and same cycle, with random delays.
+- The monitor only watches the pins. It does not look at what the driver planned to send, so a bug in the driver cannot hide itself.
 
-## Numbers
+A run counts as PASS only if the scoreboard has no mismatch, there is no leftover or unmatched request or response, no assertion fails and nothing times out.
+
+## Results
 
 | | |
 |---|---|
-| Simulation | PASS with 0 assertion failures and 0 scoreboard mismatches (Xcelium 22.09, also NCVerilog), 5 of 5 seeds |
-| Functional coverage | 88 of 88 bins (`cg_wr` 54, `cg_rd` 30, `cg_ops` 4), with crosses, illegal bins and transition bins |
+| Simulation | PASS, 0 assertion failures, 0 scoreboard mismatches. Xcelium 22.09 (also checked on NCVerilog), 5 of 5 seeds |
+| Functional coverage | 88 of 88 bins (cg_wr 54, cg_rd 30, cg_ops 4) |
 | Code coverage (IMC) | block 62/62, expression 44/44, toggle 518/522 (99.23 %) |
-| Assertions | 24, plus 13 cover properties |
-| Synthesis (Genus, SCL180 slow corner) | slack 0 ps at 2.0 ns (500 MHz), fails at 1.5 ns (-237 ps); 64,883 um2, 1131 cells, 3.53 mW at 10 ns |
+| Assertions | 24 assertions and 13 cover properties |
+| Synthesis (Genus, SCL180 slow corner) | slack 0 ps at 2.0 ns (500 MHz), fails at 1.5 ns (-237 ps). Area 64,883 um2, 1131 cells, 3.53 mW at 10 ns |
 
-A real end of a run (one of the runs; counts change with the seed):
+The end of one of our runs (the counts change with the seed):
 
 ```
 ---------------- ASSERTION SUMMARY ----------------
@@ -64,90 +73,71 @@ MONITOR : completed writes=167 reads=191 | B transfers=167 R transfers=191 | unm
   AXI4-Lite layered testbench RESULT :  PASS
 ```
 
-## The part I like best: the 99.23 %
+### Why toggle coverage is 99.23 % and not 100 %
 
-Toggle coverage is not 100 %, and I left it that way on purpose. The four missing items are two bits, `s_bresp[0]` and `s_rresp[0]`, each missing a rise and a fall. Bit 0 of a response is 1 only for EXOKAY (not allowed in AXI4-Lite, and I assert that it never happens) or DECERR (this slave never returns it). So those bits cannot toggle, and a 100 % would only mean I had broken something. The IMC views are in [docs/COVERAGE.md](docs/COVERAGE.md).
+The 4 missing toggle bits are `s_bresp[0]` and `s_rresp[0]` (each is missing a rise and a fall). Bit 0 of a response is 1 only for EXOKAY, which AXI4-Lite does not allow (we have an assertion that checks it never happens), or for DECERR, which this slave never sends. So these bits cannot toggle. The IMC screenshots are in [docs/COVERAGE.md](docs/COVERAGE.md).
 
 ![IMC toggle view](docs/images/coverage_toggle_s_bresp.png)
 
-## What it caught
+## What happened with the course repository slave
 
-The course repository comes with a small AXI4-Lite slave and a testbench that sends four serial writes. I ran my testbench against that slave, and it fails. Four findings:
+We also ran our testbench on the small slave from the course repository (credit at the bottom). It fails, and these are the four problems we saw:
 
-1. `WREADY` stays high after the write data was accepted, so extra data can be swallowed.
-2. A second, spurious write response.
-3. `RVALID` rises in the same cycle as `ARREADY`, before the read address handshake is complete.
-4. No error on an out-of-range address: 0x40 and above wrap onto the 16 registers.
+1. WREADY stays high after the write data has been accepted, so extra data can be taken.
+2. There is a second write response that should not be there.
+3. RVALID goes high in the same cycle as ARREADY, before the read address handshake is finished.
+4. There is no error for an out-of-range address. Addresses 0x40 and above wrap around onto the 16 registers.
 
-Eight different assertions fire on it. The original testbench cannot see any of this because it never overlaps transfers, never uses partial strobes and never goes out of range. That is what made me build the testbench the way I did, and `axi_slave_v2` is the fixed version.
+Eight of our assertions fire on it. The testbench that came with that slave does not see any of this. It sends four writes one after the other, always full words and always in range. `axi_slave_v2` is our fixed version.
 
 ## Reading the waveforms
 
-Nothing in AXI is called "handshake". A transfer happens on a rising clock edge where VALID and READY are both 1. A few things worth looking for in the pictures in [docs/WAVEFORMS.md](docs/WAVEFORMS.md):
+A transfer happens on a rising clock edge where VALID and READY are both 1. A few things to look for in [docs/WAVEFORMS.md](docs/WAVEFORMS.md):
 
-- Data before address (around 440 ns in the first microsecond): `wvalid` rises first and `awvalid` comes six cycles later; `bvalid` only comes after both.
-- Out-of-range write: `awaddr` is 0x40 or higher, `bresp` is 2, and the register is untouched.
-- `bresp` is only meaningful while `bvalid` is high. The slave does not clear it afterwards, which is why a 2 can stay on the wire after the response is gone.
-- Pipelined writes with a slow response channel: `awready` and `wready` stay low for as long as `bvalid` is high, and the next write waits.
+- Data before address (around 440 ns in the first microsecond): WVALID goes up first, AWVALID comes six cycles later, and BVALID comes only after both.
+- Out-of-range write: AWADDR is 0x40 or more, BRESP is 2 (SLVERR) and the register does not change.
+- BRESP only means something while BVALID is high. The slave does not clear it afterwards, so a 2 can stay on the wire after the response is over.
+- Pipelined writes with a slow response channel: AWREADY and WREADY stay low as long as BVALID is high, and the next write waits.
 
 ## Synthesis
 
-I swept the clock period down from 10 ns until timing broke: slack was +5522 ps at 10 ns, +579 ps at 5 ns, +11 ps at 3 ns, 0 ps at 2.0 ns, and -237 ps at 1.5 ns. The simple slave from the course repository gets to 1.5 ns, so correctness costs something: mine is about 10 % bigger (64,883 against 58,605 um2 at 10 ns) and tops out at 500 MHz instead of about 667 MHz. It stores the address and data and decodes the stored address before writing, which lengthens the write path. The critical path at 2 ns runs from `awaddr_q_reg[31]` through the decode to `regs_reg[0][22]`.
+We reduced the clock period from 10 ns until timing failed. Slack was +5522 ps at 10 ns, +579 ps at 5 ns, +11 ps at 3 ns, 0 ps at 2.0 ns and -237 ps at 1.5 ns.
+
+The simple slave from the course repository goes down to 1.5 ns. Ours is about 10 % bigger (64,883 against 58,605 um2 at 10 ns) and stops at 500 MHz instead of about 667 MHz. Our slave stores the address and data and then decodes the stored address before writing, and that makes the write path longer. At 2 ns the critical path runs from `awaddr_q_reg[31]` through the decode to `regs_reg[0][22]`.
 
 ![critical path](docs/images/genus_critical_path.png)
 
-More schematics, including the logic around each control flop, are in [docs/SYNTHESIS.md](docs/SYNTHESIS.md).
+More schematics are in [docs/SYNTHESIS.md](docs/SYNTHESIS.md).
 
-## Things I learned the hard way
+## Things we learned
 
-- A passing test proves only what the test looks at. Four real problems were invisible to a testbench that sends four serial full-word writes.
-- Random-only stimulus left holes: out-of-range crosses, reset, unaligned addresses. Directed scenarios closed them. Random then filled the crosses.
-- Protocol rules and design promises are different things. My `a_dut_*` assertions are promises of this slave, not AXI rules, and the 64-cycle watchdog is my own limit.
-- The tools have quirks: Xcelium 22.09 wants a literal string in `$shm_open`; covergroups inside classes can show "n/a" in IMC until the coverage scope is set; hit counts change between simulators while the 100 % does not.
+- A test that passes only proves what it looks at. The course testbench passes on a slave that has four real problems.
+- Random stimulus alone left holes in coverage (out-of-range crosses, reset, unaligned addresses). The directed scenarios closed them.
+- AXI rules and the promises of our own slave are different things. The `a_dut_*` assertions are promises of this slave, and the 64-cycle watchdog is our own limit, not part of AXI.
+- Tool problems: Xcelium 22.09 needs a literal string in `$shm_open`, and covergroups inside classes can show "n/a" in IMC until the coverage scope is set. The hit counts change between simulators, but the 100 % stays.
 
-## Known limits
+## Limits
 
-It handles one outstanding transaction per direction, there is no UVM, no formal proof, and no coverage of a real multi-master interconnect. The numbers above come from Xcelium and IMC.
+The slave handles one transaction at a time per direction. We did not use UVM, we did not do formal verification, and we did not test with several masters. The numbers above are from Xcelium and IMC.
 
-## Tools I used (and what I used them for)
+## Tools
 
-| Tool | Used for |
+| Tool | What we used it for |
 |---|---|
-| Cadence Xcelium 22.09 (`xrun`) | Compile and simulate the design and testbench, collect coverage |
-| Cadence NCVerilog / Incisive 15.2 | Second simulator run (`SIM=ncverilog`), the design and testbench also pass there |
-| SimVision | Waveform debugging (the screenshots in `docs/images/`) |
-| Cadence IMC 23.09 | Merge and read functional and code coverage (block, expression, toggle) |
-| Cadence Genus 21.1 + SCL180 standard cells | Synthesis, timing sweep, area, power, schematics |
-| Bash and Tcl scripts | `run_sim.sh`, `regress.sh` (multi-seed), `genus.tcl`, `cov.ccf` |
-| Git and GitHub | This repository |
+| Cadence Xcelium 22.09 (`xrun`) | compile, simulate, collect coverage |
+| Cadence NCVerilog / Incisive 15.2 | second simulator run (`SIM=ncverilog`) |
+| SimVision | waveforms (the screenshots in `docs/images/`) |
+| Cadence IMC 23.09 | functional and code coverage (block, expression, toggle) |
+| Cadence Genus 21.1 with SCL180 cells | synthesis, timing sweep, area, power, schematics |
+| Bash and Tcl | `run_sim.sh`, `regress.sh`, `genus.tcl`, `cov.ccf` |
+| Git and GitHub | this repository |
 
-SystemVerilog features used: classes, mailboxes, virtual interfaces, constrained randomization (`rand`, `dist`, implication), SVA (parameterised properties, `$stable`, `$rose`, `$isunknown`, cover properties, watchdogs with `##[1:N]`), covergroups with crosses, `illegal_bins` and transition bins.
-
-## Run it
-
-Cadence Xcelium, from the repository root:
-```
-bash scripts/run_sim.sh R1          # one run with coverage
-bash scripts/regress.sh 5           # five seeds
-```
-Look for `RESULT : PASS`. Options: `+N_RANDOM=n`, `+SERIAL`, `+RANDOM_ONLY`, `+QUIET`.
-
-Synthesis: `env DESIGN=axi_slave_v2 PERIOD=10 genus -f scripts/genus.tcl`.
-
-## Where things are
-
-```
-rtl/             axi_slave_v2.sv
-tb/              the 12 testbench files
-scripts/         run_sim.sh, regress.sh, genus.tcl, cov.ccf
-docs/            VERIFICATION_PLAN, DESIGN, TESTBENCH, ASSERTIONS, COVERAGE, WAVEFORMS, SYNTHESIS, AXI4LITE_BASICS
-docs/images/     waveform, IMC and Genus screenshots
-```
+SystemVerilog features used: classes, mailboxes, virtual interfaces, constrained randomization, SVA (parameterised properties, `$stable`, `$rose`, `$isunknown`, cover properties, watchdogs), covergroups with crosses, illegal bins and transition bins.
 
 ## Team
 
 Y Rajiv (PES1UG24EC245), Y Chinmay Raju (PES1UG24EC244), Sudhanva (PES1UG24EC300). PES University, 3rd year ECE.
 
-## Credits
+## Credit
 
-The starting point was the course repository by Dibya Mohanty (https://github.com/DibyaMohanty23/verification_axi4-lite_protocol): a small AXI4-Lite slave with a basic testbench. The slave and the testbench here are rewritten and extended.
+We started from the course repository by Dibya Mohanty (https://github.com/DibyaMohanty23/verification_axi4-lite_protocol), which has a small AXI4-Lite slave and a basic testbench. The slave and the testbench here are rewritten and extended from that.
